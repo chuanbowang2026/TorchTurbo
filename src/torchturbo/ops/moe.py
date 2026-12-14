@@ -52,6 +52,31 @@ class HybridEPHandle:
     restore_output_by_local_experts: torch.Tensor | None
 
 
+@dataclass(frozen=True, eq=False)
+class MegaMoEContext:
+    """Static MegaMoE expert settings shared by every call of one layer.
+
+    Routes and expert parameters are supplied per call. Identity comparison
+    lets a provider cache its executor against the owning layer's context.
+    """
+
+    ep_group: dist.ProcessGroup
+    num_experts: int
+    top_k: int
+    hidden_size: int
+    intermediate_size: int
+    swiglu_limit: float = 0.0
+    clamp_after_silu: bool = False
+
+    def executor_key(self) -> tuple:
+        """Describe the settings that compatible layers must share."""
+        limit = self.swiglu_limit or None
+        return (
+            self.ep_group, self.num_experts, self.top_k, self.hidden_size,
+            self.intermediate_size, limit, bool(limit and self.clamp_after_silu),
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class MoEPermutation:
     """Data interface shared by ``moe_permutation`` and ``moe_unpermutation``.

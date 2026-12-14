@@ -131,6 +131,19 @@ def test_parse_moe_dispatcher_flags(flags, expected):
     assert (args.moe_token_dispatcher, args.moe_virtual_expert_load_balance) == expected
 
 
+@pytest.mark.parametrize(("flags", "expected"), [
+    pytest.param([], None, id="unset"),
+    pytest.param(["--tt_moe_mega_moe", "true"], True, id="enabled"),
+    pytest.param(["--tt_moe_mega_moe", "false"], False, id="disabled"),
+])
+def test_parse_mega_moe_flag(flags, expected):
+    from torchturbo.engine.args import parse_torchturbo_args
+
+    args, remaining = parse_torchturbo_args(flags)
+    assert remaining == []
+    assert args.moe_mega_moe is expected
+
+
 def test_parse_torchturbo_args_moe_z_loss():
     from torchturbo.engine.args import parse_torchturbo_args
     from torchturbo.engine.config import build_from_args

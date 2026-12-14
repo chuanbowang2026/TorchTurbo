@@ -17,6 +17,7 @@ from torch.nn.parameter import Parameter
 from .grouped_linear import grouped_linear
 from .moe_config import MoEConfig
 from torchturbo.ops import ops
+from torchturbo.ops.moe import MegaMoEContext
 from torchturbo.logging import get_logger
 
 if TYPE_CHECKING:
@@ -271,3 +272,70 @@ class GroupedMLP(torch.nn.Module):
         intermediate = self.fc1_linear(hidden, counts)
         intermediate = self.activation_func_with_probs(intermediate, probs)
         return self.fc2_linear(intermediate, counts), None
+
+
+class MegaMoeGMM(GroupedMLP):
+    """Execute this layer's experts with fused communication and compute.
+
+    The module keeps GroupedMLP's parameters, state dict and optimizer
+    metadata. Only the forward path changes: MegaMoE performs dispatch, both
+    projections and combine, so the layer runs no token dispatcher.
+    """
+
+    def __init__(
+        self,
+        num_local_experts: int,
+        use_te: bool,
+        config: MoEConfig,
+        layer_number: int | None = None,
+        *,
+        ep_group: torch.distributed.ProcessGroup,
+    ) -> None:
+        if use_te:
+            raise ValueError("MegaMoE requires GroupedMLP without Transformer Engine.")
+        if not config.gated_linear_unit or config.activation_func is not F.silu:
+            raise ValueError("MegaMoE requires SwiGLU experts.")
+        if config.moe_apply_probs_on_input:
+            raise ValueError(
+                "MegaMoE applies routing probabilities before FC2, not on expert inputs."
+            )
+        super().__init__(num_local_experts, use_te, config, layer_number)
+        self.context = MegaMoEContext(
+            ep_group=ep_group,
+            num_experts=config.num_moe_experts,
+            top_k=config.moe_router_topk,
+            hidden_size=config.hidden_size,
+            intermediate_size=config.moe_ffn_hidden_size,
+            swiglu_limit=self.swiglu_limit,
+            clamp_after_silu=config.moe_swiglu_clamp_gate_after_activation,
+        )
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        probs: torch.Tensor,
+        routing_map: torch.Tensor,
+        *,
+        expert_indices: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, None]:
+        """Read this rank's unsharded expert weights and run the megakernel.
+
+        Reading the parameters here keeps the call inside the module forward
+        boundary, which is where FSDP holds the unsharded weights for both the
+        original forward and activation recompute.
+        """
+        fc1, fc2 = self.fc1_linear, self.fc2_linear
+        expert_weights = (
+            fc1.weight.view(self.num_local_experts, fc1.in_features, fc1.out_features),
+            fc2.weight.view(self.num_local_experts, fc2.in_features, fc2.out_features),
+        )
+        output = ops.mega_moe(
+            hidden_states,
+            probs,
+            routing_map,
+            expert_weights=expert_weights,
+            context=self.context,
+            expert_indices=expert_indices,
+            training=self.training,
+        )
+        return output, None

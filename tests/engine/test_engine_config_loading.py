@@ -189,6 +189,49 @@ def test_moe_dispatcher_file_and_cli_overrides(tmp_path):
     assert (overridden.token_dispatcher, overridden.virtual_expert_load_balance) == ("alltoall", False)
 
 
+def test_mega_moe_defaults_to_disabled():
+    assert _build_from_argv([]).moe.mega_moe.enable is False
+
+
+def test_mega_moe_file_and_cli_overrides(tmp_path):
+    yaml_config = _engine_config("moe:\n  mega_moe:\n    enable: true\n")
+    file_args = ["--tt_config", _write(tmp_path, "mega_moe.yaml", yaml_config)]
+
+    assert _build_from_argv(file_args).moe.mega_moe.enable is True
+
+    overridden = _build_from_argv([*file_args, "--tt_moe_mega_moe", "false"]).moe
+    assert overridden.mega_moe.enable is False
+
+
+def test_mega_moe_rejects_unknown_key(tmp_path):
+    yaml_config = _engine_config("moe:\n  mega_moe:\n    expert_balance: hot_replica\n")
+    path = _write(tmp_path, "mega_moe.yaml", yaml_config)
+
+    with pytest.raises(ValueError, match=r"Unknown key: .*mega_moe\.expert_balance"):
+        _build_from_argv(["--tt_config", path])
+
+
+def test_mega_moe_rejects_flex_dispatcher(tmp_path):
+    yaml_config = _engine_config(
+        "moe:\n  token_dispatcher: flex\n  mega_moe:\n    enable: true\n"
+    )
+    path = _write(tmp_path, "mega_moe.yaml", yaml_config)
+
+    with pytest.raises(ValueError, match="requires moe.token_dispatcher='alltoall'"):
+        _build_from_argv(["--tt_config", path])
+
+
+def test_mega_moe_rejects_virtual_expert_load_balance(tmp_path):
+    yaml_config = _engine_config(
+        "moe:\n  token_dispatcher: flex\n  virtual_expert_load_balance: true\n"
+        "  mega_moe:\n    enable: true\n"
+    )
+    path = _write(tmp_path, "mega_moe.yaml", yaml_config)
+
+    with pytest.raises(ValueError, match="cannot be enabled together"):
+        _build_from_argv(["--tt_config", path])
+
+
 def test_environment_selects_plain_flex(monkeypatch):
     monkeypatch.setenv("TORCH_TURBO_MOE_TOKEN_DISPATCHER", "flex")
     moe = _build_from_argv([]).moe

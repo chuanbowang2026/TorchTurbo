@@ -181,6 +181,7 @@ class TorchTurboArgs:
     moe_z_loss_coeff: float = 0.0
     moe_token_dispatcher: str | None = None
     moe_virtual_expert_load_balance: bool | None = None
+    moe_mega_moe: bool | None = None
     mtp_log_loss: bool = False
     enable_dspark: bool = True
     dspark_loss_scaling_factor: float = 0.1
@@ -541,6 +542,17 @@ _TURBO_ARG_SPECS: tuple[TurboArgSpec, ...] = (
         type=string_to_bool,
         metavar="BOOL",
         help="Enable virtual-expert load balancing under the flex dispatcher.",
+    ),
+    TurboArgSpec(
+        name="moe_mega_moe",
+        args_name="moe_mega_moe",
+        cli_name="--tt_moe_mega_moe",
+        config_path="moe.mega_moe.enable",
+        type=string_to_bool,
+        metavar="BOOL",
+        help="Run routed experts through the HyperMulticore MegaMoE megakernel. "
+             "Requires the alltoall dispatcher with virtual-expert load balancing "
+             "disabled.",
     ),
     TurboArgSpec(
         name="moe_aux_loss_coeff",

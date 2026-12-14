@@ -7,11 +7,13 @@
   # Modified by the TorchTurbo contributors.
 
 import functools
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
 import torch
 import torch.nn.functional as F
+
+from torchturbo.engine.config import MegaMoEConfig
 
 
 def init_method_normal(sigma):
@@ -74,10 +76,15 @@ class MoEConfig:
     num_hash_layers: int = 0
     """Vocabulary size for token-id hash routing table."""
     vocab_size: int = 0
+    mega_moe: MegaMoEConfig = field(default_factory=MegaMoEConfig)
+    """HyperMulticore MegaMoE expert execution."""
 
     def __post_init__(self):
         if self.init_method is None:
             self.init_method = init_method_normal(self.init_method_std)
+        self.mega_moe.validate_dispatcher(
+            self.moe_token_dispatcher_type, self.moe_virtual_expert_load_balance,
+        )
         if self.moe_token_dispatcher_type not in ("alltoall", "flex"):
             raise ValueError(
                 "moe_token_dispatcher_type must be 'alltoall' or 'flex'."

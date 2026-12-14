@@ -301,3 +301,56 @@ DATASET=/datasets/AM-Thinking-v1-Distilled/science.jsonl \
     MODEL=/models/Ling-3.0-flash OUTPUT_DIR=/torchturbo/output \
     bash scripts/runs/bailing_v3/swift_sft.sh
 ```
+
+### HyperMulticore MegaMoE on Ascend A3
+
+MegaMoE runs expert dispatch, both projections and combine inside one
+megakernel, overlapping communication with compute. TorchTurbo keeps the
+router, the expert parameters, the optimizer state and the checkpoint.
+
+**Requirements.** Ascend A3 (`ascend910_93`), BF16 full-parameter training,
+SwiGLU experts and an expert parallel size greater than one. MegaMoE is not
+compatible with PEFT/LoRA.
+
+**Build.** Use CANN 9.1.0 or later with the Toolkit and Ops packages,
+including `bisheng` and `asc_opc`. Build on Linux AArch64 with matching
+PyTorch and torch_npu, following the
+[HyperMulticore build guide](https://github.com/mindspore-ai/hyper-multicore/blob/master/docs/build.md).
+
+```bash
+git clone https://github.com/mindspore-ai/hyper-multicore.git
+cd hyper-multicore
+source /path/to/cann/set_env.sh
+python -m pip install -r requirements.txt -r requirements-build.txt
+bash build.sh --soc-list ascend910_93 --jobs 24
+```
+
+**Install.** Install the built wheel in the training environment and source
+the runtime environment before launching training.
+
+```bash
+python -m pip install dist/hyper_multicore-*.whl
+source /path/to/cann/set_env.sh
+source "$(command -v hyper_multicore_set_env.bash)"
+```
+
+**Use.** Add the following to the YAML passed to `--tt_config`, or pass
+`--tt_moe_mega_moe true`.
+
+```yaml
+engine_config:
+  moe:
+    mega_moe:
+      enable: true
+```
+
+MegaMoE replaces the token dispatcher, so keep `moe.token_dispatcher` at its
+default (`alltoall`) and leave MoonEP (`moe.virtual_expert_load_balance`)
+disabled. Those two settings describe native routing that MegaMoE bypasses,
+and enabling either alongside MegaMoE is rejected at configuration time.
+
+**Tuning.** The defaults suit ordinary models. A3 exposes its scheduling
+controls through `hyper_multicore.experimental.MegaMoeSchedulerOptions`
+(`lowering`, `nominal_schedule`, `batch_experts` and
+`queue_ready_lookahead`); the named policies in that API apply to Ascend A5
+only and are rejected on A3.

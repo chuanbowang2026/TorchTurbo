@@ -123,6 +123,10 @@ engine_config:
     token_dispatcher: alltoall
     # Replicate hot experts across EP ranks when token_dispatcher is flex.
     virtual_expert_load_balance: false
+    # HyperMulticore MegaMoE. Requires token_dispatcher: alltoall with
+    # virtual_expert_load_balance disabled, BF16 SwiGLU experts and ep_size > 1.
+    mega_moe:
+      enable: false
 
   mtp:
     enabled: false
