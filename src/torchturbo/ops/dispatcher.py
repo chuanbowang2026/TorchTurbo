@@ -14,7 +14,13 @@ from torchturbo.logging import get_logger
 from torchturbo.runtime import DeviceRuntime, TurboDevice
 
 from .base import OpImpl, OpImplKind, OpPolicy, OpSpec
-from .moe import HybridEPHandle, MoEPermutation, VirtualExpertPlannerWorkspace, get_expert_indices
+from .moe import (
+    HybridEPHandle,
+    MegaMoEContext,
+    MoEPermutation,
+    VirtualExpertPlannerWorkspace,
+    get_expert_indices,
+)
 from .packed_params import get_packed_params
 from .plugins import OpPluginSpec
 from .providers import iter_provider_modules
@@ -668,6 +674,51 @@ class OpDispatcher:
     ):
         return self._dispatch(
             "lightning_indexer_metadata", *args, impl=impl, **kwargs
+        )
+
+    def mega_moe(
+        self,
+        hidden_states: torch.Tensor,
+        probs: torch.Tensor,
+        routing_map: torch.Tensor,
+        *,
+        expert_weights: tuple[torch.Tensor, torch.Tensor],
+        context: MegaMoEContext,
+        expert_indices: torch.Tensor | None = None,
+        training: bool = True,
+        impl: str | None = None,
+    ) -> torch.Tensor:
+        """Run routed experts end to end from dense routes and live weights.
+
+        The implementation performs its own dispatch, expert projections and
+        combine, so the caller does not run a token dispatcher.
+
+        Args:
+            hidden_states: Source features of shape [*sequence, hidden_size].
+            probs: Dense routing weights of shape [num_tokens, num_experts].
+            routing_map: Boolean mask [num_tokens, num_experts] used to derive
+                expert IDs when expert_indices is omitted.
+            expert_weights: This rank's unsharded (gate_up, down) expert
+                weights, read inside the owning module's forward.
+            context: Static expert settings for the calling layer.
+            expert_indices: Optional cached IDs of shape [num_tokens, topk].
+            training: Whether the call participates in a training step.
+            impl: Optional explicit implementation name. When omitted, use
+                the configured operator override or dispatch policy.
+
+        Returns:
+            Routed expert output with the shape and dtype of hidden_states.
+        """
+        return self._dispatch(
+            "mega_moe",
+            hidden_states,
+            probs,
+            routing_map,
+            expert_weights=expert_weights,
+            context=context,
+            expert_indices=expert_indices,
+            training=training,
+            impl=impl,
         )
 
     def moe_permutation(

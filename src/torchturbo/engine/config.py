@@ -478,6 +478,42 @@ class LossChunkConfig:
 
 
 @dataclass
+class MegaMoEConfig:
+    """HyperMulticore MegaMoE expert execution.
+
+    MegaMoE runs dispatch, the expert projections and combine inside one
+    megakernel. It replaces the token dispatcher, so the options that only
+    describe native routing must stay at their defaults.
+    """
+
+    enable: bool = False
+    """Run routed experts through the HyperMulticore megakernel."""
+
+    def __post_init__(self) -> None:
+        if isinstance(self.enable, str):
+            self.enable = string_to_bool(self.enable)
+        elif not isinstance(self.enable, bool):
+            raise ValueError("moe.mega_moe.enable must be a boolean.")
+
+    def validate_dispatcher(
+        self, token_dispatcher: str, virtual_expert_load_balance: bool,
+    ) -> None:
+        """Reject native routing options that MegaMoE would bypass."""
+        if not self.enable:
+            return
+        if virtual_expert_load_balance:
+            raise ValueError(
+                "moe.mega_moe.enable and moe.virtual_expert_load_balance (MoonEP) "
+                "cannot be enabled together; MegaMoE replaces the token dispatcher "
+                "that MoonEP balances."
+            )
+        if token_dispatcher != "alltoall":
+            raise ValueError(
+                "moe.mega_moe.enable requires moe.token_dispatcher='alltoall'."
+            )
+
+
+@dataclass
 class MoEConfig:
     """MoE training configuration."""
 
@@ -487,8 +523,14 @@ class MoEConfig:
     """Expert token dispatcher type: alltoall or flex."""
     virtual_expert_load_balance: bool = False
     """Replicate hot experts across EP ranks under the flex dispatcher."""
+    mega_moe: MegaMoEConfig = field(default_factory=MegaMoEConfig)
+    """HyperMulticore MegaMoE expert execution."""
 
     def __post_init__(self) -> None:
+        if isinstance(self.mega_moe, Mapping):
+            self.mega_moe = MegaMoEConfig(**self.mega_moe)
+        elif not isinstance(self.mega_moe, MegaMoEConfig):
+            raise ValueError("moe.mega_moe must be a mapping.")
         if isinstance(self.virtual_expert_load_balance, str):
             self.virtual_expert_load_balance = string_to_bool(
                 self.virtual_expert_load_balance
@@ -504,6 +546,9 @@ class MoEConfig:
                 "moe.virtual_expert_load_balance requires "
                 "moe.token_dispatcher='flex'."
             )
+        self.mega_moe.validate_dispatcher(
+            self.token_dispatcher, self.virtual_expert_load_balance,
+        )
 
 
 @dataclass
@@ -1221,6 +1266,7 @@ def _validate_config_file(data: Mapping[str, Any], parents: tuple[str, ...] = ()
             "freeze_policy.patterns",
         }
     )
+    allowed.update(_dataclass_config_paths(MegaMoEConfig, ("moe", "mega_moe")))
     allowed.update(_dataclass_config_paths(OptimizerConfig, ("optimizer",)))
 
     for key, value in data.items():
@@ -1338,6 +1384,7 @@ def _build_moe_config(fields: Mapping[str, Any]) -> MoEConfig:
     """MoEConfig from the merged config dict."""
     moe_d = fields.get("moe") or {}
     return MoEConfig(
+        mega_moe=moe_d.get("mega_moe") or {},
         aux_loss_coeff=float(moe_d.get("aux_loss_coeff", 0.0)),
         z_loss_coeff=float(moe_d.get("z_loss_coeff", 0.0)),
         token_dispatcher=moe_d.get("token_dispatcher", "alltoall"),

@@ -440,6 +440,11 @@ class FSDP2Backend(BaseBackend):
         parallel_plan: Any = None,
         peft_config: Any = None,
     ) -> nn.Module:
+        if self.config.moe.mega_moe.enable and peft_config is not None:
+            # MegaMoE reads the base expert weights directly, so adapter
+            # modules inserted into the expert path would be ignored.
+            raise AssertionError("MegaMoE does not support PEFT/LoRA training.")
+
         if parallel_plan is None:
             plan = FSDPParallelPlan()
         elif not isinstance(parallel_plan, FSDPParallelPlan):
@@ -512,11 +517,36 @@ class FSDP2Backend(BaseBackend):
                 vision_spec.mode.value,
             )
 
+        if self.config.moe.mega_moe.enable:
+            self._share_mega_moe_resources(model)
+
         ep_size = self.get_ep_info()["ep_size"]
         if ep_size > 1:
             self.gradient_scaling_factor = 1 / ep_size
 
         return model
+
+    @staticmethod
+    def _share_mega_moe_resources(model: nn.Module) -> None:
+        """Group the model's MegaMoE layers onto one execution workspace.
+
+        MegaMoE accumulates a separate communication workspace per layer unless
+        compatible layers are grouped, and grouping is only accepted before any
+        member runs its first forward. This is that point: the model is fully
+        assembled and sharded, and training has not started.
+        """
+        from torchturbo.models.modules.moe.experts import MegaMoeGMM
+        from torchturbo.ops import ops
+
+        contexts = [
+            module.context
+            for module in model.modules()
+            if isinstance(module, MegaMoeGMM)
+        ]
+        if not contexts:
+            return
+        ops.get_impl("mega_moe").share_resources(contexts)
+        logger.info_rank0("MegaMoE execution resources shared across %d layers.", len(contexts))
 
     def create_checkpoint_manager(self) -> FSDP2CheckpointManager:
         if self._mesh is None or self._world_mesh is None:

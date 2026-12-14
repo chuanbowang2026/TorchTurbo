@@ -62,6 +62,9 @@ def make_backend(*, mtp_enabled=False):
     backend.config = types.SimpleNamespace(
         mtp=types.SimpleNamespace(enabled=mtp_enabled),
         loss_chunk=types.SimpleNamespace(enabled=False),
+        moe=types.SimpleNamespace(
+            mega_moe=types.SimpleNamespace(enable=False),
+        ),
     )
     return backend
 
